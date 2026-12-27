@@ -193,6 +193,12 @@ uploads it to Codecov. Every leg on Python 3.11+ also runs py-ballisticcalc's su
 also runs micropython-bclibc's `tests/test_bclibc.py` unmodified in both precisions
 (`tests/test_natmod_suite.py`); that test is skipped when the suite can't be found.
 
+`tests/test_convergence.py` runs bclibc's shared convergence fixture (`bclibc/tests/convergence/convergence.json`, set
+`TINY_BCLIBC_CONVERGENCE_DIR` to read another copy) through this package's API and compares it with the Python spec's numbers
+within the fixture's tolerances. tiny_bclibc is a subset of the core, so the test holds an explicit support matrix: only the
+Tsitouras method and the Newton-first zero entries are compared (149 of the 1278 cases); every other case is a skip that names
+its reason. The test is skipped when the fixture is missing, and fails in CI (`CI=true`).
+
 `run_natmod_suite.py` runs the natmod's own acceptance suite against this package. By default it
 takes the suite from a sibling `../micropython-bclibc` checkout. Current results: 19/19 on CPython
 3.8–3.14 under wasmtime, Node and WebKitGTK JavaScriptCore (with and without JIT), in both
