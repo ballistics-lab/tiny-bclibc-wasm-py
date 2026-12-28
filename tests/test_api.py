@@ -75,6 +75,49 @@ def test_find_apex_and_integrate_at(shot):
     assert row[bc.T_DISTANCE] == pytest.approx(1000.0, abs=1e-6)
 
 
+def test_ridder_zero_matches_the_newton_first_zero(shot):
+    """The plain-Ridder searches use the same output layout as the Newton-first ones and land on the same zero."""
+    dist = 300 * M
+    newton = bc.find_zero_angle(shot, dist)
+    ridder = bc.find_zero_angle_ridder(shot, dist)
+    assert ridder == pytest.approx(newton, abs=1e-5)
+    assert ridder == pytest.approx(ZERO_300M_REF, abs=1e-5)
+    angle, point = bc.zero_point_ridder(shot, dist)
+    _n_angle, n_point = bc.zero_point(shot, dist)
+    assert angle == pytest.approx(ridder, abs=1e-9)
+    assert len(point) == len(n_point) == 16 and isinstance(point[bc.T_FLAG], int)
+    assert point[bc.T_DISTANCE] == pytest.approx(dist, abs=1e-2)
+    assert point[bc.T_HEIGHT] == pytest.approx(n_point[bc.T_HEIGHT], abs=1e-3)
+    assert shot.s.props.barrel_elevation_rad == 0.0  # the searches do not touch the shot
+
+
+def test_ridder_zero_beyond_the_maximum_range_is_out_of_range(shot):
+    """No Newton step to fall back on: a target the bullet cannot reach is status 2 (OUT_OF_RANGE)."""
+    with pytest.raises(ValueError, match=r"find_zero_angle_ridder rc=2"):
+        bc.find_zero_angle_ridder(shot, 1e6)
+    with pytest.raises(ValueError, match=r"zero_point_ridder rc=2"):
+        bc.zero_point_ridder(shot, 1e6)
+
+
+@pytest.mark.parametrize("elevation", [0.0, -0.01])
+def test_find_apex_needs_a_climbing_shot(shot, elevation):
+    """A barrel elevation <= 0 has no apex: status 5 (INVALID_ARG), mapped to ValueError like every other status."""
+    flat = bc.Shot(**_kwargs(shot), barrel_elevation_rad=elevation)
+    with pytest.raises(ValueError, match=r"find_apex rc=5"):
+        bc.find_apex(flat)
+    flat.s.props.barrel_elevation_rad = 0.01
+    assert bc.find_apex(flat)[bc.T_DISTANCE] > 0
+
+
+def test_rows_of_one_step_come_in_time_order(shot):
+    """With every flag on, the rows of one integration step are time-ordered (no sorting by the caller)."""
+    bc.zero(shot, 300 * M)
+    rows, _ = bc.fire(shot, bc.Request(range_limit_ft=1500 * M, range_step_ft=100 * M, filter_flags=bc.TRAJ_FLAG_ALL))
+    times = [r[bc.T_TIME] for r in rows]
+    assert times == sorted(times)
+    assert {r[bc.T_FLAG] & bc.TRAJ_FLAG_APEX for r in rows} == {0, bc.TRAJ_FLAG_APEX}
+
+
 def test_multibc_single_point_is_the_reference_table(shot):
     mach, cd, n = bc.MultiBC([(1.0, 1.0)])
     custom = bc.Shot(**_kwargs(shot, bc=1.0), drag_type=bc.DRAG_CUSTOM, drag_mach=mach, drag_cd=cd, drag_count=n)
@@ -116,6 +159,47 @@ def test_integrate_ex_returns_terminal_state(shot):
     # The last accepted adaptive step: at or just past the requested range, and no earlier than the last row.
     assert traj.final[1] >= 500 * M
     assert traj.final[0] >= traj.rows[-1][bc.T_TIME]
+
+
+def test_start_row_is_recorded_without_a_step(shot):
+    """The start row is always there, also with neither a range step nor a time step requested (bclibc #68)."""
+    traj = bc.integrate_ex(shot, bc.Request(range_limit_ft=500 * M, range_step_ft=0.0, time_step=0.0))
+    assert traj.reason == 1 and traj.total == len(traj.rows) == 1
+    start = traj.rows[0]
+    assert start[bc.T_TIME] == 0.0 and start[bc.T_DISTANCE] == 0.0 and start[bc.T_FLAG] == 0
+
+
+def test_terminal_row_of_a_flight_stopped_on_a_limit(shot):
+    """A flight stopped by minimum velocity ends with a native terminal row at the stop (flag NONE), counted in total."""
+    slow = bc.Shot(
+        bc=0.310,
+        weight_grain=168.0,
+        diameter_inch=0.308,
+        length_inch=1.2,
+        muzzle_velocity_fps=2750.0,
+        sight_height_ft=0.125,
+        twist_inch=11.0,
+        config=bc.Config(minimum_velocity=2000.0),
+    )
+    for step in (100 * M, 0.0):
+        traj = bc.integrate_ex(slow, bc.Request(range_limit_ft=3000 * M, range_step_ft=step))
+        assert traj.reason == 2  # minimum velocity reached
+        assert traj.total == len(traj.rows)
+        last = traj.rows[-1]
+        assert last[bc.T_FLAG] == 0
+        # the row is the stop itself: the exact final state, not an earlier step
+        assert last[bc.T_TIME] == pytest.approx(traj.final[0], abs=1e-9)
+        assert last[bc.T_DISTANCE] == pytest.approx(traj.final[1], abs=1e-6)
+        assert last[bc.T_VELOCITY] == pytest.approx(2000.0, rel=1e-3)
+        times = [r[bc.T_TIME] for r in traj.rows]
+        assert times == sorted(times) and len(set(times)) == len(times)  # the terminal row is not doubled
+
+
+def test_no_terminal_row_when_the_range_is_reached(shot):
+    """A flight that reaches the requested range ends on its range row, which is not followed by a terminal one."""
+    traj = bc.integrate_ex(shot, bc.Request(range_limit_ft=500 * M, range_step_ft=100 * M))
+    assert traj.reason == 1 and traj.total == 6
+    assert traj.rows[-1][bc.T_DISTANCE] == pytest.approx(500 * M, abs=1e-6)
 
 
 def test_precision_switch(shot):

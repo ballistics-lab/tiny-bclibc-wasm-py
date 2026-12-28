@@ -92,6 +92,7 @@ __all__ = [
     "find_apex",
     "find_max_range",
     "find_zero_angle",
+    "find_zero_angle_ridder",
     "fire",
     "host",
     "integrate",
@@ -104,6 +105,7 @@ __all__ = [
     "version",
     "zero",
     "zero_point",
+    "zero_point_ridder",
 ]
 
 # ── Constants (same values as natmod's _tiny_bclibc) ──────────────────────────
@@ -566,8 +568,8 @@ class Trajectory(NamedTuple):
 
     rows: list[Row]
     reason: int  # TINY_BCLIBC_TerminationReason
-    total: int  # rows the solver emitted (== len(rows) unless the output was cut short)
-    final: RawState  # the exact terminal state, whether or not a row was emitted for it
+    total: int  # rows the solver emitted, the terminal row included (== len(rows) unless the output was cut short)
+    final: RawState  # the exact terminal state (the last row's state when the flight was stopped by a limit)
 
 
 def integrate(shot: ShotData, req: RequestData) -> tuple[list[Row], int]:
@@ -579,8 +581,8 @@ def integrate(shot: ShotData, req: RequestData) -> tuple[list[Row], int]:
 def integrate_ex(shot: ShotData, req: RequestData) -> Trajectory:
     """Like integrate(), plus the row total and the terminal raw state (not part of the natmod API).
 
-    The terminal state lets a caller close a trajectory that ended other than by reaching the
-    requested range with its exact last point.
+    The rows already end with the terminal row of a flight stopped by a limit (flag NONE) and always
+    start with the start row; the terminal state is the same last point as a raw state.
     """
     r = req.s
     out = _call(
@@ -627,6 +629,20 @@ def find_zero_angle(shot: ShotData, dist_ft: float) -> float:
     return _call("find_zero_angle", "tbw_find_zero_angle", _serialize(shot), float(dist_ft))[1]
 
 
+def find_zero_angle_ridder(shot: ShotData, dist_ft: float) -> float:
+    """Like find_zero_angle(), but the plain Ridder search the core's spec uses (no Newton step first).
+
+    A target beyond the maximum range is an error (ValueError, status 2 OUT_OF_RANGE). No lofted mode.
+    """
+    return _call("find_zero_angle_ridder", "tbw_find_zero_angle_ridder", _serialize(shot), float(dist_ft))[1]
+
+
+def zero_point_ridder(shot: ShotData, dist_ft: float) -> tuple[float, Row]:
+    """Like zero_point() (``(zero_angle_rad, terminal_row)``), but with the plain Ridder search (see find_zero_angle_ridder)."""
+    out = _call("zero_point_ridder", "tbw_find_zero_point_ridder", _serialize(shot), float(dist_ft))
+    return out[1], _row(out, 2)
+
+
 def zero_point(shot: ShotData, dist_ft: float) -> tuple[float, Row]:
     """Return the solver's ``(zero_angle_rad, terminal_row)`` without re-integration."""
     out = _call("zero_point", "tbw_find_zero_point", _serialize(shot), float(dist_ft))
@@ -656,7 +672,10 @@ def fire(shot: ShotData, req: RequestData) -> tuple[list[Row], int]:
 
 
 def find_apex(shot: ShotData) -> Row:
-    """The apex (vertical velocity = 0) as a 16-tuple row."""
+    """The apex (vertical velocity = 0) as a 16-tuple row.
+
+    A shot that does not climb (barrel elevation <= 0) has no apex: ValueError (status 5 INVALID_ARG).
+    """
     return _row(_call("find_apex", "tbw_find_apex", _serialize(shot)), 1)
 
 

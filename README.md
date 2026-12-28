@@ -19,7 +19,7 @@ from [micropython-bclibc](https://github.com/ballistics-lab/micropython-bclibc).
 for a MicroPython board runs here unchanged.
 
 Inside is [tiny_bclibc](https://github.com/ballistics-lab/bclibc/tree/main/tiny_bclibc) (pure C99)
-compiled to WebAssembly: one ~58 KB `.wasm` that imports nothing. A small runner loads it into
+compiled to WebAssembly: one ~66 KB `.wasm` that imports nothing. A small runner loads it into
 whichever WebAssembly host is available. No C extension, no per-platform build.
 
 ```python
@@ -36,8 +36,12 @@ for r in rows:
 
 See `examples/basic.py`, and micropython-bclibc's README ("Module API", "Usage examples") for the
 full API: `Shot`, `Wind`, `Config`, `Request`, `integrate`, `integrate_stream`, `integrate_at`,
-`find_zero_angle`, `zero_point`, `zero`, `aim`, `fire`, `find_apex`, `find_max_range`, `MultiBC`,
+`find_zero_angle`, `zero_point`, `find_zero_angle_ridder`, `zero_point_ridder`, `zero`, `aim`, `fire`, `find_apex`, `find_max_range`, `MultiBC`,
 and the `TRAJ_FLAG_*`, `T_*` and `INTERP_*` constants.
+
+Rows: the start row is always the first one (flag 0 when neither a range step nor a time step is requested). A flight stopped
+by a limit (minimum velocity, maximum drop, minimum altitude) ends with one more row at the stop, flag 0, as bclibc's C++
+trajectory filter does; the rows come out time-ordered. Callers neither sort nor close them (`tiny_bclibc.pybc` does not).
 
 ## Installation
 
@@ -192,6 +196,14 @@ uploads it to Codecov. Every leg on Python 3.11+ also runs py-ballisticcalc's su
 `pytest` checks that every available host returns identical results (`tests/test_hosts.py`). It
 also runs micropython-bclibc's `tests/test_bclibc.py` unmodified in both precisions
 (`tests/test_natmod_suite.py`); that test is skipped when the suite can't be found.
+
+`tests/test_convergence.py` runs bclibc's shared convergence fixture (`bclibc/tests/convergence/convergence.json`, set
+`TINY_BCLIBC_CONVERGENCE_DIR` to read another copy) through this package's API and compares it with the Python spec's numbers
+within the fixture's tolerances. tiny_bclibc is a subset of the core, so the test holds an explicit support matrix: only the
+Tsitouras method is compared: the integration, the Newton-first zeros (`find_zero_angle`, `zero_point`), the plain-Ridder zeros
+(`find_zero_angle_ridder`, `zero_point_ridder`), `integrate_at`, `find_apex` and `find_max_range` (209 of the 1278 cases, 0 xfail,
+the fixture's tolerances unchanged); every other case (the five other integrators, the lofted zeros) is a skip that names its reason.
+The test is skipped when the fixture is missing, and fails in CI (`CI=true`).
 
 `run_natmod_suite.py` runs the natmod's own acceptance suite against this package. By default it
 takes the suite from a sibling `../micropython-bclibc` checkout. Current results: 19/19 on CPython
