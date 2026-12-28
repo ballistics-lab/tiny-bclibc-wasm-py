@@ -19,7 +19,7 @@ from [micropython-bclibc](https://github.com/ballistics-lab/micropython-bclibc).
 for a MicroPython board runs here unchanged.
 
 Inside is [tiny_bclibc](https://github.com/ballistics-lab/bclibc/tree/main/tiny_bclibc) (pure C99)
-compiled to WebAssembly: one ~58 KB `.wasm` that imports nothing. A small runner loads it into
+compiled to WebAssembly: one ~66 KB `.wasm` that imports nothing. A small runner loads it into
 whichever WebAssembly host is available. No C extension, no per-platform build.
 
 ```python
@@ -36,7 +36,7 @@ for r in rows:
 
 See `examples/basic.py`, and micropython-bclibc's README ("Module API", "Usage examples") for the
 full API: `Shot`, `Wind`, `Config`, `Request`, `integrate`, `integrate_stream`, `integrate_at`,
-`find_zero_angle`, `zero_point`, `zero`, `aim`, `fire`, `find_apex`, `find_max_range`, `MultiBC`,
+`find_zero_angle`, `zero_point`, `find_zero_angle_ridder`, `find_zero_point_ridder`, `zero`, `aim`, `fire`, `find_apex`, `find_max_range`, `MultiBC`,
 and the `TRAJ_FLAG_*`, `T_*` and `INTERP_*` constants.
 
 ## Installation
@@ -196,8 +196,10 @@ also runs micropython-bclibc's `tests/test_bclibc.py` unmodified in both precisi
 `tests/test_convergence.py` runs bclibc's shared convergence fixture (`bclibc/tests/convergence/convergence.json`, set
 `TINY_BCLIBC_CONVERGENCE_DIR` to read another copy) through this package's API and compares it with the Python spec's numbers
 within the fixture's tolerances. tiny_bclibc is a subset of the core, so the test holds an explicit support matrix: only the
-Tsitouras method and the Newton-first zero entries are compared (149 of the 1278 cases); every other case is a skip that names
-its reason. The test is skipped when the fixture is missing, and fails in CI (`CI=true`).
+Tsitouras method is compared: the integration, the Newton-first zeros (`find_zero_angle`, `zero_point`), the plain-Ridder zeros
+(`find_zero_angle_ridder`, `find_zero_point_ridder`), `integrate_at`, `find_apex` and `find_max_range` (209 of the 1278 cases, 0 xfail,
+the fixture's tolerances unchanged); every other case (the five other integrators, the lofted zeros) is a skip that names its reason.
+The test is skipped when the fixture is missing, and fails in CI (`CI=true`).
 
 `run_natmod_suite.py` runs the natmod's own acceptance suite against this package. By default it
 takes the suite from a sibling `../micropython-bclibc` checkout. Current results: 19/19 on CPython

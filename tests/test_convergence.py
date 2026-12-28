@@ -24,9 +24,7 @@ import json
 import math
 import os
 from collections import Counter
-from collections.abc import Callable
 from pathlib import Path
-from typing import NamedTuple
 
 import pytest
 
@@ -88,22 +86,18 @@ METHODS: dict[str, str | None] = {
     "tsitouras": None,
 }
 
-_NO_RIDDER_EXPORT = (
-    "the C core has tiny_bclibc_{c}_ridder (plain Ridder, no Newton), but the wasm module (bclibc "
-    "tiny_bclibc/wasm/tiny_bclibc_wasm.c) exports only the Newton-first tiny_bclibc_{c}, so this package cannot "
-    "call it; there is no lofted mode either"
-)
+_NO_LOFTED = "tiny_bclibc has no lofted (high-angle) zero mode: its zero searches return the low solution only"
 
 #: op -> None (supported) or the reason it is skipped.
 OPS: dict[str, str | None] = {
     "integrate": None,
-    "zero_angle": None,  # bc.find_zero_angle: Newton with Ridder fallback
-    "zero_point": None,  # bc.zero_point: Newton with Ridder fallback, angle and terminal row
+    "zero_angle": None,  # bc.find_zero_angle: Newton first, Ridder fallback
+    "zero_point": None,  # bc.zero_point: Newton first, Ridder fallback; angle and terminal row
     "integrate_raw_at": None,  # bc.integrate_at
     "find_apex": None,
     "find_max_range": None,
-    "find_zero_angle": _NO_RIDDER_EXPORT.format(c="find_zero_angle"),
-    "find_zero_point": _NO_RIDDER_EXPORT.format(c="find_zero_point"),
+    "find_zero_angle": None,  # bc.find_zero_angle_ridder: plain Ridder (lofted cases: see skip_reason)
+    "find_zero_point": None,  # bc.find_zero_point_ridder: plain Ridder, angle and terminal row
 }
 
 #: Config overrides of the fixture's shots (core names) -> tiny Config() keyword.
@@ -150,6 +144,8 @@ INTERP_KEYS = {
 
 def skip_reason(case: dict) -> str | None:
     """Why this case is not run, or None when it is."""
+    if case["params"].get("lofted"):
+        return _NO_LOFTED
     return METHODS[case["method"]] or OPS[case["op"]]
 
 
@@ -255,19 +251,19 @@ _REACHED_RANGE = (0, 1)
 def _terminal(final) -> Partial:
     """The terminal row of a flight that stopped before its range limit, from the exact final raw state.
 
-    The spec (and bclibc's C++ trajectory filter) closes such a flight with one more row (flag NONE) at the stop; tiny's
-    ``integrate`` returns only the rows the filter emitted and gives the final state apart (``integrate_ex``), and turning
-    it into a full row is the caller's job (``tiny_bclibc.pybc._maybe_finalize`` does it with py_ballisticcalc). Here the
-    fields of that row that follow from the raw state alone are compared.
+    Still needed against bclibc 6d62dbd: the spec (and bclibc's C++ trajectory filter) closes such a flight with one more
+    row (flag NONE) at the stop, but tiny's ``integrate`` returns only the rows its filter emitted (the two cases
+    ``steep_down_45`` and ``min_velocity_stop`` are one row short without this) and gives the final state apart
+    (``integrate_ex``); turning it into a full row is the caller's job (``tiny_bclibc.pybc._maybe_finalize`` does it with
+    py_ballisticcalc). Here the fields of that row that follow from the raw state alone are compared: time, distance, height,
+    velocity and flag (not the windage: the row adds the spin drift to the raw z, which the raw state does not carry).
     """
-    t, px, py, pz, vx, vy, vz, _mach = final
-    return Partial(time=t, distance=px, height=py, windage=pz, velocity=math.sqrt(vx * vx + vy * vy + vz * vz), flag=0)
+    t, px, py, _pz, vx, vy, vz, _mach = final
+    return Partial(time=t, distance=px, height=py, velocity=math.sqrt(vx * vx + vy * vy + vz * vz), flag=0)
 
 
 def _raw(r) -> dict:
-    """The raw state of integrate_at.  Its ``mach`` is tiny_bclibc's Mach number (the speed relative to the air over the
-    speed of sound), whereas the core's ``BaseTrajData.mach`` (the fixture's ``raw.mach``) is the speed of sound in ft/s;
-    ``check_case`` compares it with the fixture's row ``mach`` of the same case instead."""
+    """The raw state of integrate_at, as the fixture holds it (its ``mach`` is the speed of sound in ft/s, as tiny_bclibc's)."""
     t, px, py, pz, vx, vy, vz, mach = r
     return {"time": t, "position": [px, py, pz], "velocity": [vx, vy, vz], "mach": mach}
 
@@ -285,9 +281,10 @@ def run_case(shot: bc.ShotData, case: dict) -> dict:
                 filter_flags=p["flags"],
             ),
         )
-        # the module emits rows per integration interval (a zero or apex row can come after the next range row, and a
-        # tied time keeps the emission order); the spec's order is by time: a stable sort, as pybc does
-        rows = [_row(r) for r in sorted(traj.rows, key=lambda r: r[bc.T_TIME])]
+        rows = [_row(r) for r in traj.rows]
+        # rows of one step come out time-ordered (bclibc #66): no sorting here, the order is part of what is checked
+        times = [r["time"] for r in rows]
+        assert times == sorted(times), f"{case['id']}: rows are not in non-decreasing time order: {times}"
         if traj.reason not in _REACHED_RANGE and (not rows or rows[-1]["time"] < traj.final[0]):
             rows.append(_terminal(traj.final))
         return {"rows": rows}
@@ -299,6 +296,11 @@ def run_case(shot: bc.ShotData, case: dict) -> dict:
         return {"max_range": dist, "max_range_angle": ang}
     if op == "zero_angle":
         return {"zero_angle": bc.find_zero_angle(shot, p["distance_m"] / M)}
+    if op == "find_zero_angle":
+        return {"zero_angle": bc.find_zero_angle_ridder(shot, p["distance_m"] / M)}
+    if op == "find_zero_point":
+        angle, row = bc.find_zero_point_ridder(shot, p["distance_m"] / M)
+        return {"zero_angle": angle, "row": _row(row)}
     if op == "zero_point":
         angle, row = bc.zero_point(shot, p["distance_m"] / M)
         return {"zero_angle": angle, "row": _row(row)}
@@ -312,8 +314,7 @@ def run_case(shot: bc.ShotData, case: dict) -> dict:
 # Comparison
 # --------------------------------------------------------------------------------------------------------------------
 
-# raw.mach is tiny's Mach number (see _raw), so it is held to the tolerance of a Mach number, not of a speed
-_RAW_KINDS = {"time": "raw_time", "position": "raw_position", "velocity": "raw_velocity", "mach": "mach"}
+_RAW_KINDS = {"time": "raw_time", "position": "raw_position", "velocity": "raw_velocity", "mach": "raw_mach"}
 
 
 def compare(actual, expected, path: str, doc: dict, tol: dict, out: list) -> None:
@@ -355,75 +356,9 @@ def check_case(doc: dict | None, case: dict, shots: dict) -> list:
     assert doc is not None
     actual = run_case(build_shot(shots[case["shot"]]), case)
     expected = case["expected"]
-    if case["op"] == "integrate_raw_at":
-        # tiny's raw mach is the Mach number; the spec's counterpart is the Mach number of the row at the same state
-        expected = {**expected, "raw": {**expected["raw"], "mach": expected["row"]["mach"]}}
     out: list = []
     compare(actual, expected, "", doc, doc["tolerances"][case["tolerance"]], out)
     return out
-
-
-# --------------------------------------------------------------------------------------------------------------------
-# Known disagreements with the spec (findings)
-# --------------------------------------------------------------------------------------------------------------------
-#
-# A mismatch that belongs to a finding below does not fail ``test_convergence``; it is asserted, case by case, by
-# ``test_known_disagreement``, which is a STRICT xfail: while the core still disagrees it is reported as xfailed, and as
-# soon as the core agrees with the spec it fails ("XPASS(strict)") so that the entry is removed. Nothing is hidden by a
-# looser tolerance. To see them as plain failures, empty FINDINGS.
-
-
-class Finding(NamedTuple):
-    id: str
-    reason: str
-    applies: Callable[[dict], bool]  # the case is affected
-    covers: Callable[[str, dict], bool]  # this mismatch path of the case belongs to the finding
-
-
-# Against bclibc ab68dd7 the one open finding is ``adaptive-stop-overshoot``: tiny_bclibc has the core's behaviour (its
-# Tsitouras core is the same algorithm): the numbers match the ones the fixture README gives for the C++ engines.
-FINDINGS: list[Finding] = [
-    Finding(
-        "adaptive-stop-overshoot",
-        "a flight that ends on cMinimumAltitude or cMinimumVelocity is carried by the adaptive engine to the end of the "
-        "last accepted (large) step, where the spec stops within one small step of the limit: the last row is off by "
-        "~10 % in a steep downhill shot, and one more range row is emitted past the speed limit",
-        lambda c: (
-            c["op"] == "integrate"
-            and c["shot"] in ("steep_down_45", "min_velocity_stop")
-            and c["tolerance"] == "adaptive"
-        ),
-        lambda path, c: path.startswith(".rows"),
-    ),
-    Finding(
-        "raw-mach-with-wind",
-        "the raw Mach number of integrate_at is derived from the ground speed over a speed of sound backed out of the "
-        "endpoints' wind-relative Mach (engine.h tiny_bclibc__hermite_at_time: speed_a / a->mach, while step_end.mach = "
-        "|vr| * inv_mach is relative to the air), so with a wind it is off by 0.4-1.1 %; the row built from the same "
-        "state (its own Mach) is right, and the core's raw value is the speed of sound, which has no such error",
-        lambda c: (
-            c["id"]
-            in (
-                "rifle223_g1_short/tsitouras/integrate_raw_at:position.x=984.25",
-                "multi_wind/tsitouras/integrate_raw_at:position.x=2625",
-            )
-        ),
-        lambda path, c: path == ".raw.mach",
-    ),
-]
-
-
-def split_mismatches(case: dict, bad: list) -> tuple[list, dict[str, list]]:
-    """The mismatches that no finding explains, and those each finding explains."""
-    unexplained, explained = [], {}
-    for item in bad:
-        for f in FINDINGS:
-            if f.applies(case) and f.covers(item[0], case):
-                explained.setdefault(f.id, []).append(item)
-                break
-        else:
-            unexplained.append(item)
-    return unexplained, explained
 
 
 def describe(case: dict, bad: list) -> str:
@@ -467,18 +402,25 @@ def test_fixture_available():
 def test_support_matrix():
     """The matrix of what tiny_bclibc supports is explicit and complete: nothing is classified by accident."""
     supported = [c for c in CASES if skip_reason(c) is None]
-    # every supported combination is exactly (tsitouras x the six ops it can run)
+    # every supported combination is exactly (tsitouras x the eight ops it can run); only lofted cases are skipped inside them
     assert {(c["method"], c["op"]) for c in supported} == {("tsitouras", op) for op, why in OPS.items() if why is None}
+    lofted = [c for c in CASES if c["method"] == "tsitouras" and c["params"].get("lofted")]
+    assert {c["op"] for c in lofted} == {"find_zero_angle", "find_zero_point"} and all(
+        skip_reason(c) == _NO_LOFTED for c in lofted
+    )
+    assert len(lofted) == 4, len(lofted)
     per_op = Counter(c["op"] for c in supported)
     assert per_op == {
         "integrate": 40,
         "zero_angle": 37,
         "zero_point": 23,
+        "find_zero_angle": 37,
+        "find_zero_point": 23,
         "integrate_raw_at": 28,
         "find_apex": 12,
         "find_max_range": 9,
     }, per_op
-    assert len(supported) == 149 and len(CASES) == 1278
+    assert len(supported) == 209 and len(CASES) == 1278
     # every config override and every raw key of the fixture is mapped (an unknown one fails, it is never ignored)
     assert {k for s in SHOTS.values() for k in s["config"]} <= set(CONFIG_KEYS)
     assert {c["params"]["key"] for c in CASES if c["op"] == "integrate_raw_at"} <= set(INTERP_KEYS)
@@ -490,28 +432,10 @@ def test_support_matrix():
 
 @pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
 def test_convergence(case):
-    """tiny_bclibc reproduces the spec within the tolerance of the case (known disagreements aside)."""
+    """tiny_bclibc reproduces the spec within the tolerance of the case (there are no known disagreements)."""
     reason = skip_reason(case)
     if reason:
         pytest.skip(reason)
     bad = check_case(DOC, case, SHOTS)
-    unexplained, _ = split_mismatches(case, bad)
-    if unexplained:
-        pytest.fail(describe(case, unexplained))
-
-
-_KNOWN = [
-    pytest.param(f, c, id=f"{f.id}::{c['id']}", marks=pytest.mark.xfail(strict=True, reason=f.reason))
-    for f in FINDINGS
-    for c in CASES
-    if skip_reason(c) is None and f.applies(c)
-]
-
-
-@pytest.mark.skipif(not _KNOWN, reason="no known disagreements are registered")
-@pytest.mark.parametrize("finding, case", _KNOWN)
-def test_known_disagreement(finding, case):
-    """Strict xfail: the core still disagrees with the spec here. Passing means it was fixed: drop the finding."""
-    bad = check_case(DOC, case, SHOTS)
-    explained = [b for b in bad if finding.covers(b[0], case)]
-    assert not explained, describe(case, explained)
+    if bad:
+        pytest.fail(describe(case, bad))
