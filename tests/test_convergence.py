@@ -97,7 +97,7 @@ OPS: dict[str, str | None] = {
     "find_apex": None,
     "find_max_range": None,
     "find_zero_angle": None,  # bc.find_zero_angle_ridder: plain Ridder (lofted cases: see skip_reason)
-    "find_zero_point": None,  # bc.find_zero_point_ridder: plain Ridder, angle and terminal row
+    "find_zero_point": None,  # bc.zero_point_ridder: plain Ridder, angle and terminal row
 }
 
 #: Config overrides of the fixture's shots (core names) -> tiny Config() keyword.
@@ -276,7 +276,7 @@ def run_case(shot: bc.ShotData, case: dict) -> dict:
     if op == "find_zero_angle":
         return {"zero_angle": bc.find_zero_angle_ridder(shot, p["distance_m"] / M)}
     if op == "find_zero_point":
-        angle, row = bc.find_zero_point_ridder(shot, p["distance_m"] / M)
+        angle, row = bc.zero_point_ridder(shot, p["distance_m"] / M)
         return {"zero_angle": angle, "row": _row(row)}
     if op == "zero_point":
         angle, row = bc.zero_point(shot, p["distance_m"] / M)

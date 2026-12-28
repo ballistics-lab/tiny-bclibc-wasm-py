@@ -93,7 +93,6 @@ __all__ = [
     "find_max_range",
     "find_zero_angle",
     "find_zero_angle_ridder",
-    "find_zero_point_ridder",
     "fire",
     "host",
     "integrate",
@@ -106,6 +105,7 @@ __all__ = [
     "version",
     "zero",
     "zero_point",
+    "zero_point_ridder",
 ]
 
 # ── Constants (same values as natmod's _tiny_bclibc) ──────────────────────────
@@ -637,9 +637,9 @@ def find_zero_angle_ridder(shot: ShotData, dist_ft: float) -> float:
     return _call("find_zero_angle_ridder", "tbw_find_zero_angle_ridder", _serialize(shot), float(dist_ft))[1]
 
 
-def find_zero_point_ridder(shot: ShotData, dist_ft: float) -> tuple[float, Row]:
+def zero_point_ridder(shot: ShotData, dist_ft: float) -> tuple[float, Row]:
     """Like zero_point() (``(zero_angle_rad, terminal_row)``), but with the plain Ridder search (see find_zero_angle_ridder)."""
-    out = _call("find_zero_point_ridder", "tbw_find_zero_point_ridder", _serialize(shot), float(dist_ft))
+    out = _call("zero_point_ridder", "tbw_find_zero_point_ridder", _serialize(shot), float(dist_ft))
     return out[1], _row(out, 2)
 
 

@@ -82,7 +82,7 @@ def test_ridder_zero_matches_the_newton_first_zero(shot):
     ridder = bc.find_zero_angle_ridder(shot, dist)
     assert ridder == pytest.approx(newton, abs=1e-5)
     assert ridder == pytest.approx(ZERO_300M_REF, abs=1e-5)
-    angle, point = bc.find_zero_point_ridder(shot, dist)
+    angle, point = bc.zero_point_ridder(shot, dist)
     _n_angle, n_point = bc.zero_point(shot, dist)
     assert angle == pytest.approx(ridder, abs=1e-9)
     assert len(point) == len(n_point) == 16 and isinstance(point[bc.T_FLAG], int)
@@ -95,8 +95,8 @@ def test_ridder_zero_beyond_the_maximum_range_is_out_of_range(shot):
     """No Newton step to fall back on: a target the bullet cannot reach is status 2 (OUT_OF_RANGE)."""
     with pytest.raises(ValueError, match=r"find_zero_angle_ridder rc=2"):
         bc.find_zero_angle_ridder(shot, 1e6)
-    with pytest.raises(ValueError, match=r"find_zero_point_ridder rc=2"):
-        bc.find_zero_point_ridder(shot, 1e6)
+    with pytest.raises(ValueError, match=r"zero_point_ridder rc=2"):
+        bc.zero_point_ridder(shot, 1e6)
 
 
 @pytest.mark.parametrize("elevation", [0.0, -0.01])

@@ -36,7 +36,7 @@ for r in rows:
 
 See `examples/basic.py`, and micropython-bclibc's README ("Module API", "Usage examples") for the
 full API: `Shot`, `Wind`, `Config`, `Request`, `integrate`, `integrate_stream`, `integrate_at`,
-`find_zero_angle`, `zero_point`, `find_zero_angle_ridder`, `find_zero_point_ridder`, `zero`, `aim`, `fire`, `find_apex`, `find_max_range`, `MultiBC`,
+`find_zero_angle`, `zero_point`, `find_zero_angle_ridder`, `zero_point_ridder`, `zero`, `aim`, `fire`, `find_apex`, `find_max_range`, `MultiBC`,
 and the `TRAJ_FLAG_*`, `T_*` and `INTERP_*` constants.
 
 Rows: the start row is always the first one (flag 0 when neither a range step nor a time step is requested). A flight stopped
@@ -201,7 +201,7 @@ also runs micropython-bclibc's `tests/test_bclibc.py` unmodified in both precisi
 `TINY_BCLIBC_CONVERGENCE_DIR` to read another copy) through this package's API and compares it with the Python spec's numbers
 within the fixture's tolerances. tiny_bclibc is a subset of the core, so the test holds an explicit support matrix: only the
 Tsitouras method is compared: the integration, the Newton-first zeros (`find_zero_angle`, `zero_point`), the plain-Ridder zeros
-(`find_zero_angle_ridder`, `find_zero_point_ridder`), `integrate_at`, `find_apex` and `find_max_range` (209 of the 1278 cases, 0 xfail,
+(`find_zero_angle_ridder`, `zero_point_ridder`), `integrate_at`, `find_apex` and `find_max_range` (209 of the 1278 cases, 0 xfail,
 the fixture's tolerances unchanged); every other case (the five other integrators, the lofted zeros) is a skip that names its reason.
 The test is skipped when the fixture is missing, and fails in CI (`CI=true`).
 
