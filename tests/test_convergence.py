@@ -240,28 +240,6 @@ def _row(r) -> dict:
     }
 
 
-class Partial(dict):
-    """A result row with only some fields (the terminal row of a flight stopped early): ``compare`` checks just these."""
-
-
-#: tiny_bclibc's TERM_NO_TERMINATE and TERM_TARGET_RANGE_REACHED: the flight ended by reaching the requested range.
-_REACHED_RANGE = (0, 1)
-
-
-def _terminal(final) -> Partial:
-    """The terminal row of a flight that stopped before its range limit, from the exact final raw state.
-
-    Still needed against bclibc 6d62dbd: the spec (and bclibc's C++ trajectory filter) closes such a flight with one more
-    row (flag NONE) at the stop, but tiny's ``integrate`` returns only the rows its filter emitted (the two cases
-    ``steep_down_45`` and ``min_velocity_stop`` are one row short without this) and gives the final state apart
-    (``integrate_ex``); turning it into a full row is the caller's job (``tiny_bclibc.pybc._maybe_finalize`` does it with
-    py_ballisticcalc). Here the fields of that row that follow from the raw state alone are compared: time, distance, height,
-    velocity and flag (not the windage: the row adds the spin drift to the raw z, which the raw state does not carry).
-    """
-    t, px, py, _pz, vx, vy, vz, _mach = final
-    return Partial(time=t, distance=px, height=py, velocity=math.sqrt(vx * vx + vy * vy + vz * vz), flag=0)
-
-
 def _raw(r) -> dict:
     """The raw state of integrate_at, as the fixture holds it (its ``mach`` is the speed of sound in ft/s, as tiny_bclibc's)."""
     t, px, py, pz, vx, vy, vz, mach = r
@@ -282,11 +260,10 @@ def run_case(shot: bc.ShotData, case: dict) -> dict:
             ),
         )
         rows = [_row(r) for r in traj.rows]
-        # rows of one step come out time-ordered (bclibc #66): no sorting here, the order is part of what is checked
+        # rows of one step come out time-ordered (bclibc #66) and a flight stopped on a limit ends with its terminal row
+        # (flag NONE, bclibc #68): no sorting and no row added here, both are part of what is checked
         times = [r["time"] for r in rows]
         assert times == sorted(times), f"{case['id']}: rows are not in non-decreasing time order: {times}"
-        if traj.reason not in _REACHED_RANGE and (not rows or rows[-1]["time"] < traj.final[0]):
-            rows.append(_terminal(traj.final))
         return {"rows": rows}
     if op == "find_apex":
         return {"row": _row(bc.find_apex(shot))}
@@ -321,11 +298,7 @@ def compare(actual, expected, path: str, doc: dict, tol: dict, out: list) -> Non
     """Append (path, actual, expected, error, allowed) for every number outside its tolerance (flags and counts exactly):
     ``|a - e| <= abs + rel * |e|``."""
     if isinstance(expected, dict):
-        if isinstance(actual, Partial):
-            assert set(actual) <= set(expected), f"{path}: fields {sorted(actual)} not in {sorted(expected)}"
-            expected = {k: expected[k] for k in actual}
-        else:
-            assert set(actual) == set(expected), f"{path}: fields {sorted(actual)} != {sorted(expected)}"
+        assert set(actual) == set(expected), f"{path}: fields {sorted(actual)} != {sorted(expected)}"
         for key, value in expected.items():
             compare(actual[key], value, f"{path}.{key}", doc, tol, out)
         return

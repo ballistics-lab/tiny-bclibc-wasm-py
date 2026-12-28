@@ -39,6 +39,10 @@ full API: `Shot`, `Wind`, `Config`, `Request`, `integrate`, `integrate_stream`, 
 `find_zero_angle`, `zero_point`, `find_zero_angle_ridder`, `find_zero_point_ridder`, `zero`, `aim`, `fire`, `find_apex`, `find_max_range`, `MultiBC`,
 and the `TRAJ_FLAG_*`, `T_*` and `INTERP_*` constants.
 
+Rows: the start row is always the first one (flag 0 when neither a range step nor a time step is requested). A flight stopped
+by a limit (minimum velocity, maximum drop, minimum altitude) ends with one more row at the stop, flag 0, as bclibc's C++
+trajectory filter does; the rows come out time-ordered. Callers neither sort nor close them (`tiny_bclibc.pybc` does not).
+
 ## Installation
 
 ### uv

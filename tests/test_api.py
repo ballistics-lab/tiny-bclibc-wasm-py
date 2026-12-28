@@ -161,6 +161,47 @@ def test_integrate_ex_returns_terminal_state(shot):
     assert traj.final[0] >= traj.rows[-1][bc.T_TIME]
 
 
+def test_start_row_is_recorded_without_a_step(shot):
+    """The start row is always there, also with neither a range step nor a time step requested (bclibc #68)."""
+    traj = bc.integrate_ex(shot, bc.Request(range_limit_ft=500 * M, range_step_ft=0.0, time_step=0.0))
+    assert traj.reason == 1 and traj.total == len(traj.rows) == 1
+    start = traj.rows[0]
+    assert start[bc.T_TIME] == 0.0 and start[bc.T_DISTANCE] == 0.0 and start[bc.T_FLAG] == 0
+
+
+def test_terminal_row_of_a_flight_stopped_on_a_limit(shot):
+    """A flight stopped by minimum velocity ends with a native terminal row at the stop (flag NONE), counted in total."""
+    slow = bc.Shot(
+        bc=0.310,
+        weight_grain=168.0,
+        diameter_inch=0.308,
+        length_inch=1.2,
+        muzzle_velocity_fps=2750.0,
+        sight_height_ft=0.125,
+        twist_inch=11.0,
+        config=bc.Config(minimum_velocity=2000.0),
+    )
+    for step in (100 * M, 0.0):
+        traj = bc.integrate_ex(slow, bc.Request(range_limit_ft=3000 * M, range_step_ft=step))
+        assert traj.reason == 2  # minimum velocity reached
+        assert traj.total == len(traj.rows)
+        last = traj.rows[-1]
+        assert last[bc.T_FLAG] == 0
+        # the row is the stop itself: the exact final state, not an earlier step
+        assert last[bc.T_TIME] == pytest.approx(traj.final[0], abs=1e-9)
+        assert last[bc.T_DISTANCE] == pytest.approx(traj.final[1], abs=1e-6)
+        assert last[bc.T_VELOCITY] == pytest.approx(2000.0, rel=1e-3)
+        times = [r[bc.T_TIME] for r in traj.rows]
+        assert times == sorted(times) and len(set(times)) == len(times)  # the terminal row is not doubled
+
+
+def test_no_terminal_row_when_the_range_is_reached(shot):
+    """A flight that reaches the requested range ends on its range row, which is not followed by a terminal one."""
+    traj = bc.integrate_ex(shot, bc.Request(range_limit_ft=500 * M, range_step_ft=100 * M))
+    assert traj.reason == 1 and traj.total == 6
+    assert traj.rows[-1][bc.T_DISTANCE] == pytest.approx(500 * M, abs=1e-6)
+
+
 def test_precision_switch(shot):
     try:
         bc.set_precision("single")

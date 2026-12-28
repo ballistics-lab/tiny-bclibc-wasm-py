@@ -568,8 +568,8 @@ class Trajectory(NamedTuple):
 
     rows: list[Row]
     reason: int  # TINY_BCLIBC_TerminationReason
-    total: int  # rows the solver emitted (== len(rows) unless the output was cut short)
-    final: RawState  # the exact terminal state, whether or not a row was emitted for it
+    total: int  # rows the solver emitted, the terminal row included (== len(rows) unless the output was cut short)
+    final: RawState  # the exact terminal state (the last row's state when the flight was stopped by a limit)
 
 
 def integrate(shot: ShotData, req: RequestData) -> tuple[list[Row], int]:
@@ -581,8 +581,8 @@ def integrate(shot: ShotData, req: RequestData) -> tuple[list[Row], int]:
 def integrate_ex(shot: ShotData, req: RequestData) -> Trajectory:
     """Like integrate(), plus the row total and the terminal raw state (not part of the natmod API).
 
-    The terminal state lets a caller close a trajectory that ended other than by reaching the
-    requested range with its exact last point.
+    The rows already end with the terminal row of a flight stopped by a limit (flag NONE) and always
+    start with the start row; the terminal state is the same last point as a raw state.
     """
     r = req.s
     out = _call(

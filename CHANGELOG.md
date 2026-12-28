@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- bclibc submodule: moved to `8b49e3f` (#68). `integrate` / `integrate_ex` / `integrate_stream` now emit the terminal row of a
+  flight stopped by a limit (minimum velocity, maximum drop, minimum altitude) natively, flag NONE, as the C++ trajectory filter
+  does at its finalize, and always record the start row (before, with neither a range step nor a time step requested it was
+  dropped). `Trajectory.total` counts the terminal row; `Trajectory.final` is unchanged.
+- `tiny_bclibc.pybc`: no more `_maybe_finalize` (appending the terminal row from `final`) and no more stable sort of the
+  rows by time: the module emits both. Verified: py-ballisticcalc's suite on `tiny_bclibc_wasm+tsitouras-dp` is unchanged
+  (385 passed, 34 skipped), and neither piece of code ever fired on it.
+- tests/test_convergence.py: the terminal row built from `integrate_ex().final` (and the partial-row comparison it needed) is
+  gone; `steep_down_45` and `min_velocity_stop` pass with their 6 and 10 rows at the fixture's tolerances. tests/test_api.py:
+  new checks for the always-present start row and the native terminal row (not doubled, counted in `total`).
+
 - bclibc submodule: pinned to `6d62dbd` (tiny_bclibc 2.2.1-134). From it: adaptive stop events end within one small step
   (bclibc #64); the raw `mach` of `integrate_at` is the speed of sound in ft/s as in the full core, and the MACH-flag row where
   ground speed equals the speed of sound is found (#65); the rows of one step come out time-ordered with flags ALL (#66); the

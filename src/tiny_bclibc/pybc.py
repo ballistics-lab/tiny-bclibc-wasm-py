@@ -24,7 +24,7 @@ Tested against py-ballisticcalc's own suite (the `py-ballisticcalc` submodule):
     uv run pytest py-ballisticcalc/tests --engine=tiny_bclibc_wasm+tsitouras-dp
 
 Returns the same results as py-ballisticcalc's `examples/tiny_bclibc_ctypes` engines (tiny_bclibc as a
-native library through ctypes): same tiny_bclibc calls, same Python-side row sorting/finalizing.
+native library through ctypes): same tiny_bclibc calls (the module emits the rows time-ordered, with the terminal row of a stopped flight).
 
 dense_output is NOT supported (raises NotImplementedError): the module only ever returns
 filtered/interpolated rows, never raw per-step data.
@@ -45,7 +45,6 @@ from py_ballisticcalc.logger import logger
 from py_ballisticcalc.shot import Shot, ShotProps
 from py_ballisticcalc.trajectory_data import HitResult, TrajectoryData, TrajFlag
 from py_ballisticcalc.unit import Angular, Distance, Pressure, Temperature, Velocity
-from py_ballisticcalc.vector import Vector
 from typing_extensions import override
 
 import tiny_bclibc as tb
@@ -53,8 +52,6 @@ import tiny_bclibc as tb
 __all__ = ("TinyBclibcWasmTsitourasEngineDP", "TinyBclibcWasmTsitourasEngineSP")
 
 # tiny_bclibc/include/tiny_bclibc/base_types.h: TINY_BCLIBC_TerminationReason
-_TERM_NO_TERMINATE = 0
-_TERM_TARGET_RANGE_REACHED = 1
 _TERM_REASON_MAP = {
     2: RangeError.MinimumVelocityReached,
     3: RangeError.MaximumDropReached,
@@ -81,24 +78,6 @@ def _row_to_trajectory_data(r: tb.Row) -> TrajectoryData:
         ogw=TrajectoryData._new_lb(r[tb.T_OGW]),
         flag=r[tb.T_FLAG],
     )
-
-
-def _maybe_finalize(
-    props: ShotProps, records: list[TrajectoryData], reason: int, fin: tb.RawState
-) -> list[TrajectoryData]:
-    """Append the exact terminal point when the trajectory ended other than by reaching range.
-
-    Same as py-ballisticcalc's examples/tiny_bclibc_ctypes/_common.py `_maybe_finalize` (which mirrors
-    BCLIBC_TrajectoryDataFilter's destructor); `fin` is (time, px, py, pz, vx, vy, vz, mach).
-    """
-    if reason in (_TERM_NO_TERMINATE, _TERM_TARGET_RANGE_REACHED):
-        return records
-    if records and fin[0] <= records[-1].time:
-        return records
-    position = Vector(fin[1], fin[2], fin[3])
-    velocity = Vector(fin[4], fin[5], fin[6])
-    _density_ratio, mach = props.get_density_and_mach_for_altitude(position.y)
-    return [*records, TrajectoryData.from_props(props, fin[0], position, velocity, mach, TrajFlag.NONE)]
 
 
 class TinyBclibcWasmIntegrationEngineBase(BaseIntegrationEngine):
@@ -224,7 +203,7 @@ class TinyBclibcWasmIntegrationEngineBase(BaseIntegrationEngine):
         dense_output: bool = False,
         **kwargs: Any,
     ) -> HitResult:
-        """Run tiny_bclibc_integrate_stream in the module, then sort/finalize the rows in Python."""
+        """Run tiny_bclibc_integrate_stream in the module, and convert its rows."""
         if dense_output:
             raise NotImplementedError(
                 f"{type(self).__name__} doesn't support dense_output (the wasm module only "
@@ -247,12 +226,9 @@ class TinyBclibcWasmIntegrationEngineBase(BaseIntegrationEngine):
         except ValueError as exc:
             raise SolverRuntimeError(f"tiny_bclibc_integrate_stream failed: {exc}") from exc
 
+        # The rows come out of the module as they are: time-ordered, ending with the terminal row of a flight stopped on a
+        # limit (flag NONE) -- nothing to sort or close here (bclibc #66, #68).
         records = [_row_to_trajectory_data(r) for r in traj.rows]
-        # Rows arrive in the module's per-interval emission order; see _sort_rows in
-        # https://github.com/o-murphy/py-ballisticcalc/blob/master/examples/tiny_bclibc_ctypes/_common.py
-        # for why a stable sort by time (and no merging) is right.
-        records.sort(key=lambda row: row.time)
-        records = _maybe_finalize(props, records, traj.reason, traj.final)
 
         logger.debug(f"tiny_bclibc wasm ({self.PRECISION}) emitted {traj.total} rows")
         self.integration_step_count += traj.total
