@@ -6,6 +6,7 @@ name: Tests
 #
 #   test:     every OS x CPython oldest/newest (also free-threaded 3.14t, 3.15, 3.15t) + PyPy, on wasmtime and on Node (both available on
 #             every runner), and on wasm3 where pywasm3 installs (CPython 3.11+; built from git).
+#             macOS (scarce runners) only runs CPython 3.15; see the matrix excludes.
 #   jsc:      WebKitGTK's JavaScriptCore -- the engine behind Pythonista's JSContext -- with its JIT
 #             and without it (iOS apps like Pythonista run it without), as the stand-in for an iOS
 #             device.
@@ -39,6 +40,15 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.10", "3.14t", "3.15", "3.15t", "pypy3.11"]
+        exclude:
+          # macOS runners are scarce and the package is WebAssembly (platform-neutral), so macOS only
+          # runs the newest stable CPython (3.15): it still exercises the native bits that differ per
+          # OS (wasmtime wheel, Node, pywasm3 compiled with Apple clang). Every interpreter stays
+          # fully covered on Linux and Windows.
+          - { os: macos-latest, python-version: "3.10" }
+          - { os: macos-latest, python-version: "3.14t" }
+          - { os: macos-latest, python-version: "3.15t" }
+          - { os: macos-latest, python-version: "pypy3.11" }
     defaults:
       run:
         shell: bash
