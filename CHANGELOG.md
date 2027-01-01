@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- py-ballisticcalc submodule: moved to master `784d26d` (from `d57d7c7`), and `tiny_bclibc.pybc` follows its spec (the suite
-  on `tiny_bclibc_wasm+tsitouras-dp`: see README for the counts, 0 failed):
+- py-ballisticcalc submodule: moved to master `784d26d` (from `d57d7c7`), and `tiny_bclibc.pybc` follows its spec (its suite on
+  `tiny_bclibc_wasm+tsitouras-dp`, wasmtime and node: 920 passed, 227 skipped, 0 failed; before: 846 / 216 / 85):
   - `find_zero_angle` / `find_zero_point` fall back to py-ballisticcalc's own solver when the module cannot solve (a target
     closer than ~2x the sight height: the module answers rc=1 "Zero-angle fast path did not evaluate a trajectory point", which
     the spec solves geometrically; a negative distance: rc=3 "no bracket", where the spec raises `ZeroFindingError`), as
