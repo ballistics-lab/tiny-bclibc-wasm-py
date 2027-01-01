@@ -26,6 +26,11 @@ Tested against py-ballisticcalc's own suite (the `py-ballisticcalc` submodule):
 Returns the same results as py-ballisticcalc's `examples/tiny_bclibc_ctypes` engines (tiny_bclibc as a
 native library through ctypes): same tiny_bclibc calls (the module emits the rows time-ordered, with the terminal row of a stopped flight).
 
+Config: the base `BaseEngineConfigDict` keys plus `relative_tolerance` / `absolute_tolerance` (the keys of py-ballisticcalc's
+adaptive engines). The core's step controller has them fixed at 1e-6, so they are validated and readable but advisory only.
+Zero search: lofted=True raises NotImplementedError; targets the module cannot solve (closer than ~2x the sight height,
+negative distance) are answered by py-ballisticcalc's own solver, i.e. exactly as the spec.
+
 dense_output is NOT supported (raises NotImplementedError): the module only ever returns
 filtered/interpolated rows, never raw per-step data.
 """
@@ -37,7 +42,7 @@ filtered/interpolated rows, never raw per-step data.
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, cast
 
 from py_ballisticcalc.engines.base_engine import BaseEngineConfigDict, BaseIntegrationEngine
 from py_ballisticcalc.exceptions import RangeError, SolverRuntimeError
@@ -57,6 +62,24 @@ _TERM_REASON_MAP = {
     3: RangeError.MaximumDropReached,
     4: RangeError.MinimumAltitudeReached,
 }
+
+
+_CORE_TOLERANCE = 1e-6  # the fixed rtol = atol of the core's adaptive step controller (engine.h)
+
+
+class TinyEngineConfigDict(BaseEngineConfigDict, total=False):
+    """`BaseEngineConfigDict` plus the adaptive-engine keys py-ballisticcalc's Cash-Karp/Dormand-Prince/Tsitouras take."""
+
+    relative_tolerance: float
+    absolute_tolerance: float
+
+
+def _checked_tolerance(value: float, name: str, *, positive: bool) -> float:
+    """The validation of py-ballisticcalc's adaptive engines: finite, and > 0 (relative) or >= 0 (absolute)."""
+    value = float(value)
+    if not math.isfinite(value) or (value <= 0.0 if positive else value < 0.0):
+        raise ValueError(f"{name} must be finite and {'positive' if positive else 'non-negative'}")
+    return value
 
 
 def _row_to_trajectory_data(r: tb.Row) -> TrajectoryData:
@@ -90,14 +113,39 @@ class TinyBclibcWasmIntegrationEngineBase(BaseIntegrationEngine):
     # https://github.com/o-murphy/py-ballisticcalc/tree/master/examples/tiny_bclibc_ctypes
     DEFAULT_ZERO_FINDING_ACCURACY: float | None = None
 
-    def __init__(self, config: BaseEngineConfigDict | None) -> None:
-        if self.DEFAULT_ZERO_FINDING_ACCURACY is not None and (config is None or "cZeroFindingAccuracy" not in config):
-            config = {**(config or {}), "cZeroFindingAccuracy": self.DEFAULT_ZERO_FINDING_ACCURACY}
-        super().__init__(config)
+    def __init__(self, config: TinyEngineConfigDict | BaseEngineConfigDict | None) -> None:
+        opts: dict[str, Any] = dict(config) if config else {}
+        # py-ballisticcalc's adaptive engines (Cash-Karp, Dormand-Prince, Tsitouras) take these two keys on top of the
+        # base config; the tiny core's step controller has them fixed (rtol = atol = 1e-6), so here they are validated
+        # like py's and kept (readable as attributes), but ADVISORY only -- they do not reach the module.
+        self._relative_tolerance = _checked_tolerance(
+            opts.pop("relative_tolerance", _CORE_TOLERANCE), "relative_tolerance", positive=True
+        )
+        self._absolute_tolerance = _checked_tolerance(
+            opts.pop("absolute_tolerance", _CORE_TOLERANCE), "absolute_tolerance", positive=False
+        )
+        if self.DEFAULT_ZERO_FINDING_ACCURACY is not None and "cZeroFindingAccuracy" not in opts:
+            opts["cZeroFindingAccuracy"] = self.DEFAULT_ZERO_FINDING_ACCURACY
+        super().__init__(cast("BaseEngineConfigDict", opts) if opts else None)
+        if (self._relative_tolerance, self._absolute_tolerance) != (_CORE_TOLERANCE, _CORE_TOLERANCE):
+            logger.warning(
+                f"{type(self).__name__}: relative_tolerance/absolute_tolerance are advisory only; the tiny_bclibc "
+                f"core integrates with fixed rtol = atol = {_CORE_TOLERANCE}"
+            )
         self._select_module()  # loads it now, so a missing host/module fails at construction
         logger.debug(f"tiny_bclibc {tb.version()} on {tb.host()}")
         self.integration_step_count: int = 0
         self.trajectory_count = 0
+
+    @property
+    def relative_tolerance(self) -> float:
+        """Accepted like py-ballisticcalc's adaptive engines; advisory only (the core's rtol is fixed at 1e-6)."""
+        return self._relative_tolerance
+
+    @property
+    def absolute_tolerance(self) -> float:
+        """Accepted like py-ballisticcalc's adaptive engines; advisory only (the core's atol is fixed at 1e-6)."""
+        return self._absolute_tolerance
 
     def _select_module(self) -> None:
         """Point the (process-wide) package at this engine's precision; loads it on first use."""
@@ -181,16 +229,37 @@ class TinyBclibcWasmIntegrationEngineBase(BaseIntegrationEngine):
     def zero_point(self, shot_info: Shot, distance: Distance) -> tuple[Angular, TrajectoryData]:
         return self._native_zero_point(self._init_trajectory(shot_info), distance)
 
+    @staticmethod
+    def _reject_lofted(lofted: bool) -> None:
+        if lofted:
+            raise NotImplementedError(
+                "tiny_bclibc has no lofted zero search (lofted=True); it only finds the low zero."
+            )
+
     @override
     def find_zero_angle(self, shot_info: Shot, distance: Distance, lofted: bool = False) -> Angular:
-        """Same native solver as zero_point, so find_zero_angle and find_zero_point agree."""
-        return self._native_zero_point(self._init_trajectory(shot_info), distance)[0]
+        """Native solver (same as zero_point); outside its domain the spec's `BaseIntegrationEngine` answers.
+
+        The compact solver has no close-target case (closer than ~2x the sight height) and reports a negative
+        distance as "no bracket"; the base class solves the former geometrically and raises `ZeroFindingError` for
+        the latter, so a `SolverRuntimeError` from the module is re-asked of it. `lofted=True` is not supported.
+        """
+        self._reject_lofted(lofted)
+        try:
+            return self._native_zero_point(self._init_trajectory(shot_info), distance)[0]
+        except SolverRuntimeError:
+            return super().find_zero_angle(shot_info, distance, lofted)
 
     @override
     def find_zero_point(
         self, shot_info: Shot, distance: Distance, lofted: bool = False
     ) -> tuple[Angular, TrajectoryData]:
-        return self._native_zero_point(self._init_trajectory(shot_info), distance)
+        """As `find_zero_angle`; for a close target the base class raises `SolverRuntimeError` (no trajectory point)."""
+        self._reject_lofted(lofted)
+        try:
+            return self._native_zero_point(self._init_trajectory(shot_info), distance)
+        except SolverRuntimeError:
+            return super().find_zero_point(shot_info, distance, lofted)
 
     @override
     def _integrate(
