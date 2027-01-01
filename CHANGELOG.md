@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- py-ballisticcalc submodule: moved to master `784d26d` (from `d57d7c7`), and `tiny_bclibc.pybc` follows its spec (the suite
+  on `tiny_bclibc_wasm+tsitouras-dp`: see README for the counts, 0 failed):
+  - `find_zero_angle` / `find_zero_point` fall back to py-ballisticcalc's own solver when the module cannot solve (a target
+    closer than ~2x the sight height: the module answers rc=1 "Zero-angle fast path did not evaluate a trajectory point", which
+    the spec solves geometrically; a negative distance: rc=3 "no bracket", where the spec raises `ZeroFindingError`), as
+    `zero_angle` already did. `find_zero_point` of a close target raises `SolverRuntimeError`, as the spec's does.
+  - `lofted=True` raises `NotImplementedError` (the module has no lofted search; before, it silently returned the low zero).
+  - The engines accept `relative_tolerance` / `absolute_tolerance`, the config keys of py-ballisticcalc's adaptive engines
+    (validated alike, readable as attributes). ADVISORY only: the module's step controller has rtol = atol = 1e-6 fixed, so other
+    values are logged (warning) and have no effect.
+
 - bclibc submodule: moved to `8b49e3f` (#68). `integrate` / `integrate_ex` / `integrate_stream` now emit the terminal row of a
   flight stopped by a limit (minimum velocity, maximum drop, minimum altitude) natively, flag NONE, as the C++ trajectory filter
   does at its finalize, and always record the start row (before, with neither a range step nor a time step requested it was

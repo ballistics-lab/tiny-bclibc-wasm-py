@@ -138,7 +138,10 @@ merges ZERO/MACH/APEX events onto a nearby RANGE row and these engines keep them
 as 3.x does. Use the legacy name there (2.x has no `<engine>+<method>` names).
 
 The engine runs on the same WebAssembly host as the rest of the package (see above). It does not
-support `dense_output`. The single-precision engine has float32's limits: 18 of py-ballisticcalc's
+support `dense_output`, nor a lofted zero search (`lofted=True` raises `NotImplementedError`). The config takes
+`relative_tolerance` / `absolute_tolerance` like py-ballisticcalc's adaptive engines, but they are advisory only: the module's
+step controller has them fixed at 1e-6. Zero targets the module cannot solve (closer than ~2x the sight height, negative) are
+answered by py-ballisticcalc's own solver. The single-precision engine has float32's limits: 18 of py-ballisticcalc's
 tests fail on it. Pythonista has no entry points, so there you pass the import path,
 `Calculator(engine="tiny_bclibc.pybc:TinyBclibcWasmTsitourasEngineDP")`; see
 `examples/py_ballisticcalc_engine.py`.
